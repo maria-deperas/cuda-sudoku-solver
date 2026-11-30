@@ -1,0 +1,4 @@
+data/
+sudoku
+*.o
+out*.txt
