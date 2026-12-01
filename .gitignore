@@ -3,6 +3,5 @@ sudoku
 *.o
 out*.txt
 pomiary*.txt
-out*.txt
 zla.txt
 o.txt

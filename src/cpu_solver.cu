@@ -1,5 +1,4 @@
 #include "cpu_solver.h"
-#include "cpu_solver.h"
 #include "board.h"
 
 namespace {
@@ -38,7 +37,7 @@ bool initMasks(State& s) {
 }
 
 bool solve(State& s, int pos) {
-    if (pos == 81) return true; // wszystkie pola wypełnione
+    if (pos == CELLS) return true; // wszystkie pola wypełnione
     if (s.board[pos] != 0) return solve(s, pos + 1);
 
     int r = pos / 9;
