@@ -23,7 +23,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Niepoprawne count: %s\n", argv[2]); usage(); return 1;
     }
 
-    std::vector<uint8_t> boards((size_t)count * CELLS);
+    std::vector<uint8_t> boards((size_t)count * BOARD_BYTES);
     if (!readBoards(argv[3], (int)count, boards.data())) return 1;
     printf("Wczytano %ld plansz z %s\n", count, argv[3]);
 
@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
         int solved = 0, failed = 0;
         auto t0 = std::chrono::high_resolution_clock::now();
         for (long i = 0; i < count; i++) {
-            if (solveCPU(boards.data() + i * CELLS)) solved++;
+            if (solveCPU(boards.data() + i * BOARD_BYTES)) solved++;
             else failed++;
         }
         auto t1 = std::chrono::high_resolution_clock::now();
@@ -41,8 +41,6 @@ int main(int argc, char** argv) {
     } else {
         printf("GPU: jeszcze nie zaimplementowane\n");
     }
-
-    printf("Metoda: %s (solver jeszcze nie zaimplementowany)\n", method);
 
     if (!writeBoards(argv[4], (int)count, boards.data())) return 1;
     printf("Zapisano wyniki do %s\n", argv[4]);

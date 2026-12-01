@@ -1,7 +1,6 @@
 #pragma once
 #include <cstdint>
-
-const int CELLS = 81;
+#include "board.h"
 
 // Wczytuje `count` pierwszych plansz z pliku do boards (count*81 cyfr 0-9).
 // Zwraca false i wypisuje komunikat przy błędzie.
