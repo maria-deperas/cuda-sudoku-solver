@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
     } else { // gpu
         std::vector<int> status(count);
         GpuTimes t;
-        solveGPU(boards.data(), status.data(), (int)count, &t);
+        solveGPUBfs(boards.data(), status.data(), (int)count, &t);
 
         int solved = 0, noSol = 0, invalid = 0;
         for (long i = 0; i < count; i++) {
