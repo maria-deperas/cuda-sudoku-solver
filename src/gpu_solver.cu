@@ -99,33 +99,41 @@ __global__ void solveKernel(uint8_t* boards, int* status, int n) {
     }
 }
 
-float solveGPU(uint8_t* h_boards, int* h_status, int n) {
+void solveGPU(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     size_t bytes = (size_t)n * BOARD_BYTES;
-
-    CUDA_CHECK(cudaMalloc(&d_boards, bytes));
-    CUDA_CHECK(cudaMalloc(&d_status, n * sizeof(int)));
-    CUDA_CHECK(cudaMemcpy(d_boards, h_boards, bytes, cudaMemcpyHostToDevice));
-
+    int threads = 128;
+    int blocks = (n + threads - 1) / threads;
     cudaEvent_t start, stop;
     CUDA_CHECK(cudaEventCreate(&start));
     CUDA_CHECK(cudaEventCreate(&stop));
 
-    int threads = 128;
-    int blocks = (n + threads - 1) / threads;
+    CUDA_CHECK(cudaMalloc(&d_boards, bytes));
+    CUDA_CHECK(cudaMalloc(&d_status, n * sizeof(int)));
 
+    // 1. host -> GPU
+    CUDA_CHECK(cudaEventRecord(start));
+    CUDA_CHECK(cudaMemcpy(d_boards, h_boards, bytes, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaEventRecord(stop));
+    CUDA_CHECK(cudaEventSynchronize(stop));
+    CUDA_CHECK(cudaEventElapsedTime(&t->h2d, start, stop));
+
+    // 2. kernel
     CUDA_CHECK(cudaEventRecord(start));
     solveKernel<<<blocks, threads>>>(d_boards, d_status, n);
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaEventRecord(stop));
     CUDA_CHECK(cudaEventSynchronize(stop));
+    CUDA_CHECK(cudaEventElapsedTime(&t->kernel, start, stop));
 
-    float ms = 0;
-    CUDA_CHECK(cudaEventElapsedTime(&ms, start, stop));
-
+    // 3. GPU -> host
+    CUDA_CHECK(cudaEventRecord(start));
     CUDA_CHECK(cudaMemcpy(h_boards, d_boards, bytes, cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(h_status, d_status, n * sizeof(int), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaEventRecord(stop));
+    CUDA_CHECK(cudaEventSynchronize(stop));
+    CUDA_CHECK(cudaEventElapsedTime(&t->d2h, start, stop));
+
     freeGPU();
     CUDA_CHECK(cudaEventDestroy(start));
     CUDA_CHECK(cudaEventDestroy(stop));
-    return ms;
 }

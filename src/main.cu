@@ -24,24 +24,28 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Niepoprawne count: %s\n", argv[2]); usage(); return 1;
     }
 
+    auto t0 = std::chrono::high_resolution_clock::now();
     std::vector<uint8_t> boards((size_t)count * BOARD_BYTES);
     if (!readBoards(argv[3], (int)count, boards.data())) return 1;
     printf("Wczytano %ld plansz z %s\n", count, argv[3]);
+    auto t1 = std::chrono::high_resolution_clock::now();
+    printf("Wczytywanie: %.2f ms\n", std::chrono::duration<double, std::milli>(t1 - t0).count());
 
     if (strcmp(method, "cpu") == 0) {
         int solved = 0, failed = 0;
-        auto t0 = std::chrono::high_resolution_clock::now();
+        auto c0 = std::chrono::high_resolution_clock::now();
         for (long i = 0; i < count; i++) {
             if (solveCPU(boards.data() + i * BOARD_BYTES)) solved++;
             else failed++;
         }
-        auto t1 = std::chrono::high_resolution_clock::now();
-        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        auto c1 = std::chrono::high_resolution_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(c1 - c0).count();
         printf("CPU: rozwiazano %d, nierozwiazywalne/niepoprawne %d, czas %.2f ms\n",
             solved, failed, ms);
-    } else {   // gpu
+    } else { // gpu
         std::vector<int> status(count);
-        float ms = solveGPU(boards.data(), status.data(), (int)count);
+        GpuTimes t;
+        solveGPU(boards.data(), status.data(), (int)count, &t);
 
         int solved = 0, noSol = 0, invalid = 0;
         for (long i = 0; i < count; i++) {
@@ -49,11 +53,15 @@ int main(int argc, char** argv) {
             else if (status[i] == 2) invalid++;
             else noSol++;
         }
-        printf("GPU: rozwiazano %d, bez rozwiazania %d, niepoprawne %d, kernel %.2f ms\n",
-            solved, noSol, invalid, ms);
+        printf("GPU: rozwiazano %d, bez rozwiazania %d, niepoprawne %d\n",
+            solved, noSol, invalid);
+        printf("  kopiowanie na GPU %.2f ms, kernel %.2f ms, kopiowanie z GPU %.2f ms\n",
+            t.h2d, t.kernel, t.d2h);
     }
-
+    auto t2 = std::chrono::high_resolution_clock::now();
     if (!writeBoards(argv[4], (int)count, boards.data())) return 1;
+    auto t3 = std::chrono::high_resolution_clock::now();
     printf("Zapisano wyniki do %s\n", argv[4]);
+    printf("Zapis: %.2f ms\n", std::chrono::duration<double, std::milli>(t3 - t2).count());
     return 0;
 }
