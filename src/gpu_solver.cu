@@ -9,6 +9,9 @@
 static uint8_t* d_boards = nullptr;
 static int* d_status = nullptr;
 
+#define MEM_FRACTION 0.01     // ile wolnej pamięci GPU może zająć BFS
+#define MAX_ROUNDS   81      // bezpiecznik: więcej rund niż pól nie ma sensu
+
 // Zwalnia pamięć GPU (bezpieczne, nawet jeśli nic nie zaalokowano).
 static void freeGPU() {
     cudaFree(d_boards); 
@@ -300,9 +303,6 @@ void solveGPU(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     CUDA_CHECK(cudaEventDestroy(stop));
 }
 
-#define BFS_ROUNDS 5          // ile rund rozgałęziania
-#define MAX_KIDS  2000000     // limit plansz (81 B każda -> ~160 MB)
-
 // Na hoście: czy plansza (rozpakowana) ma duplikat w wierszu, kolumnie albo kwadracie.
 static bool hasDuplicate(const uint8_t* bd) {
     uint16_t rows[9] = {0}, cols[9] = {0}, boxes[9] = {0};
@@ -346,10 +346,18 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     CUDA_CHECK(cudaEventSynchronize(stop));
     CUDA_CHECK(cudaEventElapsedTime(&t->h2d, start, stop));
 
+    // Ile plansz zmieści się w pamięci: każda zajmuje 81 B + origin, a na czas expand
+    // potrzebne są naraz dwa poziomy (stary i nowy) oraz counts/cell/offsets.
+    size_t freeMem, totalMem;
+    CUDA_CHECK(cudaMemGetInfo(&freeMem, &totalMem));
+    size_t perBoard = 2 * (CELLS + sizeof(int)) + 3 * sizeof(int);
+    long maxKids = (long)(freeMem * MEM_FRACTION / perBoard);
+    printf("  BFS: limit %ld plansz (%.0f MB wolnej pamieci)\n", maxKids, freeMem / 1048576.0);
+
     // 2. BFS (kilka rund) + DFS na dzieciach
     CUDA_CHECK(cudaEventRecord(start));
     int m = n;                                        // ile plansz w bieżącym poziomie
-    for (int round = 0; round < BFS_ROUNDS && m > 0; round++) {
+    for (int round = 0; round < MAX_ROUNDS && m > 0; round++) {
         CUDA_CHECK(cudaMalloc(&d_counts, m * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&d_cell,   m * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&d_off,    m * sizeof(int)));
@@ -364,7 +372,7 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
         CUDA_CHECK(cudaMemcpy(&lastCnt, d_counts + m - 1, sizeof(int), cudaMemcpyDeviceToHost));
         int total = lastOff + lastCnt;
 
-        if (total > MAX_KIDS) {                       // za dużo -> zostajemy na tym poziomie
+        if (total > maxKids) {                       // za dużo -> zostajemy na tym poziomie
             cudaFree(d_counts); cudaFree(d_cell); cudaFree(d_off);
             break;
         }
