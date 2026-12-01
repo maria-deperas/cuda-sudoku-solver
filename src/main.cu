@@ -35,8 +35,9 @@ int main(int argc, char** argv) {
         int solved = 0, failed = 0;
         auto c0 = std::chrono::high_resolution_clock::now();
         for (long i = 0; i < count; i++) {
-            if (solveCPU(boards.data() + i * BOARD_BYTES)) solved++;
-            else failed++;
+            uint8_t* b = boards.data() + i * BOARD_BYTES;
+            if (solveCPU(b)) solved++;
+            else { failed++; memset(b, 0, BOARD_BYTES); } // zła plansza -> 81 zer
         }
         auto c1 = std::chrono::high_resolution_clock::now();
         double ms = std::chrono::duration<double, std::milli>(c1 - c0).count();
@@ -50,8 +51,10 @@ int main(int argc, char** argv) {
         int solved = 0, noSol = 0, invalid = 0;
         for (long i = 0; i < count; i++) {
             if (status[i] == 1) solved++;
-            else if (status[i] == 2) invalid++;
-            else noSol++;
+            else {
+                if (status[i] == 2) invalid++; else noSol++;
+                memset(boards.data() + i * BOARD_BYTES, 0, BOARD_BYTES); // 81 zer
+            }
         }
         printf("GPU: rozwiazano %d, bez rozwiazania %d, niepoprawne %d\n",
             solved, noSol, invalid);
