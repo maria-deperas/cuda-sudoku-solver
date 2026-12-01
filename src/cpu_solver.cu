@@ -1,4 +1,6 @@
 #include "cpu_solver.h"
+#include "cpu_solver.h"
+#include "board.h"
 
 namespace {
 
@@ -19,7 +21,7 @@ bool initMasks(State& s) {
         s.cols[i] = 0;
         s.boxes[i] = 0;
     }
-    for (int pos = 0; pos < 81; pos++) {
+    for (int pos = 0; pos < CELLS; pos++) {
         int d = s.board[pos];
         if (d == 0) continue;
         int r = pos / 9;
@@ -42,11 +44,11 @@ bool solve(State& s, int pos) {
     int r = pos / 9;
     int c = pos % 9;
     int b = boxOf(r, c);
-    uint16_t free = ~(s.rows[r] | s.cols[c] | s.boxes[b]) & 0x3FE;
+    uint16_t cand = ~(s.rows[r] | s.cols[c] | s.boxes[b]) & 0x3FE;
 
     for (int d = 1; d <= 9; d++) {
         uint16_t bit = 1u << d;
-        if (!(free & bit)) continue;
+        if (!(cand & bit)) continue;
         s.board[pos] = d;
         s.rows[r] |= bit;
         s.cols[c] |= bit;
@@ -62,9 +64,14 @@ bool solve(State& s, int pos) {
 
 } // namespace
 
-bool solveCPU(uint8_t* board) {
+bool solveCPU(uint8_t* packed) {
+    uint8_t cells[CELLS];
+    for (int i = 0; i < CELLS; i++) cells[i] = getCell(packed, i); // rozpakuj
+
     State s;
-    s.board = board;
-    if (!initMasks(s)) return false;
-    return solve(s, 0);
+    s.board = cells;
+    if (!initMasks(s) || !solve(s, 0)) return false;
+
+    for (int i = 0; i < CELLS; i++) setCell(packed, i, cells[i]); // spakuj
+    return true;
 }

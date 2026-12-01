@@ -15,6 +15,6 @@ __host__ __device__ inline int getCell(const uint8_t* b, int pos) {
 // Zapis cyfry d (0-9) do pola pos, bez ruszania sąsiedniego pola w tym bajcie
 __host__ __device__ inline void setCell(uint8_t* b, int pos, int d) {
     uint8_t& v = b[pos >> 1];
-    if (pos & 1) v = (v & 0x0F) | (d << 4);  // zachowaj młodsze, wpisz starsze
-    else         v = (v & 0xF0) | d;         // zachowaj starsze, wpisz młodsze
+    if (pos & 1) v = (v & 0x0F) | (d << 4); // zachowaj młodsze, wpisz starsze
+    else v = (v & 0xF0) | d; // zachowaj starsze, wpisz młodsze
 }
