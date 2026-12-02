@@ -48,6 +48,22 @@ void freeGPU() {
 // zwraca numer kwadratu 3x3, w którym leży pole z wiersza r i kolumny c
 __device__ int boxOfD(int r, int c) { return (r / 3) * 3 + c / 3; }
 
+// SoA: bajt j planszy b leży pod s[j * m + b], m = liczba plansz w buforze.
+// Sąsiednie wątki (b, b+1, ...) czytają sąsiednie bajty -> odczyt coalesced.
+__device__ inline void unpackSoA(const uint8_t* s, int m, int b, uint8_t* bd) {
+    for (int j = 0; j < BOARD_BYTES; j++) {
+        uint8_t v = s[(size_t)j * m + b];
+        bd[2 * j] = v & 0x0F;                          // parzyste pole: młodsze 4 bity
+        if (2 * j + 1 < CELLS) bd[2 * j + 1] = v >> 4; // nieparzyste: starsze (pola 81 nie ma)
+    }
+}
+
+__device__ inline void setCellSoA(uint8_t* s, int m, int b, int pos, int d) {
+    uint8_t& v = s[(size_t)(pos >> 1) * m + b];
+    if (pos & 1) v = (v & 0x0F) | (d << 4);
+    else         v = (v & 0xF0) | d;
+}
+
 __global__ void solveKernel(uint8_t* boards, int* status, int n) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= n) return;
@@ -126,17 +142,17 @@ __global__ void solveKernel(uint8_t* boards, int* status, int n) {
     }
 }
 
-// DFS na planszy-dziecku (rozpakowanej). Pierwsze dziecko, które znajdzie rozwiązanie,
+// DFS na planszy-dziecku (spakowanej, SoA). Pierwsze dziecko, które znajdzie rozwiązanie,
 // zapisuje je do spakowanej planszy wejściowej origin[k].
 __global__ void dfsChildrenKernel(const uint8_t* kids, const int* origin, int m,
                                   uint8_t* boards, int* status) {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= m) return;
     int o = origin[k];
-    if (status[o] == 1) return;                     // (1) ktoś już rozwiązał tę planszę
+    if (status[o] != 0) return; // rozwiązana albo niepoprawna
 
     uint8_t board[CELLS];
-    for (int p = 0; p < CELLS; p++) board[p] = kids[(size_t)k * CELLS + p];   // (2) bez getCell
+    unpackSoA(kids, m, k, board);
 
     uint16_t rows[9] = {0};
     uint16_t cols[9] = {0};
@@ -207,12 +223,13 @@ __global__ void dfsChildrenKernel(const uint8_t* kids, const int* origin, int m,
     }
 }
 
-// Dla planszy b (81 B, rozpakowanej) znajduje puste pole z najmniejszą liczbą kandydatów.
+// Dla planszy b (41 B, spakowanej, SoA) znajduje puste pole z najmniejszą liczbą kandydatów.
 // counts[b] = liczba kandydatów (0 = ślepa uliczka; plansza pełna -> counts=1, cell=-1), cell[b] = to pole.
 __global__ void countKernel(const uint8_t* boards, int n, int* counts, int* cell) {
     int b = blockIdx.x * blockDim.x + threadIdx.x;
     if (b >= n) return;
-    const uint8_t* bd = boards + (size_t)b * CELLS;
+    uint8_t bd[CELLS];
+    unpackSoA(boards, n, b, bd);
 
     uint16_t rows[9] = {0}, cols[9] = {0}, boxes[9] = {0};
     for (int pos = 0; pos < CELLS; pos++) {
@@ -250,18 +267,20 @@ __global__ void countKernel(const uint8_t* boards, int n, int* counts, int* cell
 // Dzieci trafiają na pozycje offsets[b], offsets[b]+1, ... w out; outOrigin = origin rodzica.
 __global__ void expandKernel(const uint8_t* in, const int* inOrigin, int n,
                              const int* counts, const int* cell, const int* offsets,
-                             uint8_t* out, int* outOrigin) {
+                             uint8_t* out, int* outOrigin, int total) {
     int b = blockIdx.x * blockDim.x + threadIdx.x;
-    if (b >= n || counts[b] == 0) return; // ślepa uliczka -> brak dzieci
-    const uint8_t* bd = in + (size_t)b * CELLS;
+    if (b >= n || counts[b] == 0) return;
     int pos = cell[b];
-    int k = offsets[b]; // gdzie zapisać pierwsze dziecko
+    int k = offsets[b];
 
-    if (pos == -1) { // plansza pełna -> przepisz 1:1
-        for (int p = 0; p < CELLS; p++) out[(size_t)k * CELLS + p] = bd[p];
-        outOrigin[k] = inOrigin[b];   // dziecko pamięta, z której planszy wejściowej pochodzi
+    if (pos == -1) {                                   // pełna -> przepisz 41 bajtów
+        for (int j = 0; j < BOARD_BYTES; j++) out[(size_t)j * total + k] = in[(size_t)j * n + b];
+        outOrigin[k] = inOrigin[b];
         return;
     }
+
+    uint8_t bd[CELLS];
+    unpackSoA(in, n, b, bd);
 
     int r = pos / 9, c = pos % 9;
     int r0 = (r / 3) * 3, c0 = (c / 3) * 3;         // lewy górny róg kwadratu
@@ -276,11 +295,11 @@ __global__ void expandKernel(const uint8_t* in, const int* inOrigin, int n,
     uint16_t cand = ~used & 0x3FE;
     for (int d = 1; d <= 9; d++) {
         if (cand & (1u << d)) {
-            uint8_t* child = out + (size_t)k * CELLS;
-            for (int p = 0; p < CELLS; p++) child[p] = bd[p];   // kopia rodzica
-            child[pos] = d;                                     // jedna różnica: cyfra d w polu pos
+            for (int j = 0; j < BOARD_BYTES; j++)      // kopia rodzica (41 B)
+                out[(size_t)j * total + k] = in[(size_t)j * n + b];
+            setCellSoA(out, total, k, pos, d);         // jedna różnica: cyfra d w polu pos
             outOrigin[k] = inOrigin[b];
-            k++;                                                // następne dziecko idzie na kolejne miejsce
+            k++;
         }
     }
 }
@@ -340,12 +359,17 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     size_t bytes = (size_t)n * BOARD_BYTES;
     int T = 128;
 
-    // rozpakowanie na hoście + origin[i] = i (każda plansza jest swoim własnym "korzeniem")
-    std::vector<uint8_t> unp((size_t)n * CELLS);
+    // transpozycja do SoA na hoście + origin[i] = i + od razu oznaczamy plansze z duplikatem (status 2)
+    std::vector<uint8_t> soa((size_t)n * BOARD_BYTES);
     std::vector<int> org(n);
+    std::vector<int> bad(n, 0);
     for (int i = 0; i < n; i++) {
         org[i] = i;
-        for (int p = 0; p < CELLS; p++) unp[(size_t)i * CELLS + p] = getCell(h_boards + (size_t)i * BOARD_BYTES, p);
+        const uint8_t* src = h_boards + (size_t)i * BOARD_BYTES;
+        uint8_t tmp[CELLS];
+        for (int p = 0; p < CELLS; p++) tmp[p] = getCell(src, p);
+        if (hasDuplicate(tmp)) bad[i] = 2;
+        for (int j = 0; j < BOARD_BYTES; j++) soa[(size_t)j * n + i] = src[j];  // transpozycja
     }
 
     cudaEvent_t start, stop;
@@ -356,21 +380,21 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     CUDA_CHECK(cudaEventRecord(start));
     CUDA_CHECK(cudaMalloc(&d_boards, bytes));
     CUDA_CHECK(cudaMalloc(&d_status, n * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_cur, (size_t)n * CELLS));
+    CUDA_CHECK(cudaMalloc(&d_cur, (size_t)n * BOARD_BYTES));
     CUDA_CHECK(cudaMalloc(&d_org, n * sizeof(int)));
     CUDA_CHECK(cudaMemcpy(d_boards, h_boards, bytes, cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(d_cur, unp.data(), (size_t)n * CELLS, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_cur, soa.data(), (size_t)n * BOARD_BYTES, cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(d_org, org.data(), n * sizeof(int), cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemset(d_status, 0, n * sizeof(int)));
+    CUDA_CHECK(cudaMemcpy(d_status, bad.data(), n * sizeof(int), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaEventRecord(stop));
     CUDA_CHECK(cudaEventSynchronize(stop));
     CUDA_CHECK(cudaEventElapsedTime(&t->h2d, start, stop));
 
-    // Ile plansz zmieści się w pamięci: każda zajmuje 81 B + origin, a na czas expand
+    // Ile plansz zmieści się w pamięci: każda zajmuje 41 B + origin, a na czas expand
     // potrzebne są naraz dwa poziomy (stary i nowy) oraz counts/cell/offsets.
     size_t freeMem, totalMem;
     CUDA_CHECK(cudaMemGetInfo(&freeMem, &totalMem));
-    size_t perBoard = 2 * (CELLS + sizeof(int)) + 3 * sizeof(int);
+    size_t perBoard = 2 * (BOARD_BYTES + sizeof(int)) + 3 * sizeof(int);
     long maxKids = (long)(freeMem * MEM_FRACTION / perBoard);
     printf("  BFS: limit %ld plansz (%.0f MB wolnej pamieci)\n", maxKids, freeMem / 1048576.0);
 
@@ -379,8 +403,8 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     int m = n;                                        // ile plansz w bieżącym poziomie
     for (int round = 0; round < MAX_ROUNDS && m > 0; round++) {
         CUDA_CHECK(cudaMalloc(&d_counts, m * sizeof(int)));
-        CUDA_CHECK(cudaMalloc(&d_cell,   m * sizeof(int)));
-        CUDA_CHECK(cudaMalloc(&d_off,    m * sizeof(int)));
+        CUDA_CHECK(cudaMalloc(&d_cell, m * sizeof(int)));
+        CUDA_CHECK(cudaMalloc(&d_off, m * sizeof(int)));
 
         countKernel<<<(m + T - 1) / T, T>>>(d_cur, m, d_counts, d_cell);
         CUDA_CHECK(cudaGetLastError());
@@ -404,9 +428,9 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
             safeFree(d_off);
             break;
         }
-        CUDA_CHECK(cudaMalloc(&d_next, (size_t)total * CELLS + 1));   // +1: total może być 0
+        CUDA_CHECK(cudaMalloc(&d_next, (size_t)total * BOARD_BYTES + 1));  // +1: total może być 0
         CUDA_CHECK(cudaMalloc(&d_nextOrg, (size_t)total * sizeof(int) + 1));
-        expandKernel<<<(m + T - 1) / T, T>>>(d_cur, d_org, m, d_counts, d_cell, d_off, d_next, d_nextOrg);
+        expandKernel<<<(m + T - 1) / T, T>>>(d_cur, d_org, m, d_counts, d_cell, d_off, d_next, d_nextOrg, total);
         CUDA_CHECK(cudaGetLastError());
 
         safeFree(d_cur); 
@@ -437,10 +461,6 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     CUDA_CHECK(cudaEventRecord(stop));
     CUDA_CHECK(cudaEventSynchronize(stop));
     CUDA_CHECK(cudaEventElapsedTime(&t->d2h, start, stop));
-
-    // nierozwiązane: rozróżnij "duplikat" (2) od "brak rozwiązania" (0)
-    for (int i = 0; i < n; i++)
-        if (h_status[i] != 1 && hasDuplicate(&unp[(size_t)i * CELLS])) h_status[i] = 2;
 
     freeGPU();
     CUDA_CHECK(cudaEventDestroy(start));
