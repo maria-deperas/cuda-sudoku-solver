@@ -86,7 +86,7 @@ __global__ void dfsChildrenKernel(const uint8_t* kids, const int* origin, int m,
 
 // Dla planszy b (41 B, spakowanej, SoA) znajduje puste pole z najmniejszą liczbą kandydatów.
 // counts[b] = liczba kandydatów (0 = ślepa uliczka; plansza pełna -> counts=1, cell=-1), cell[b] = to pole.
-__global__ void countKernel(const uint8_t* boards, const int* origin, int n,
+__global__ void countKernel(uint8_t* boards, const int* origin, int n,
                             int* counts, int* cell, uint8_t* out, int* status, int nIn) {
     int b = blockIdx.x * blockDim.x + threadIdx.x;
     if (b >= n) return;
@@ -104,6 +104,25 @@ __global__ void countKernel(const uint8_t* boards, const int* origin, int n,
         cols[c] |= 1u << d;
         boxes[b3] |= 1u << d;
     }
+
+    // Propagacja: wpisuj pola z jednym kandydatem, dopóki plansza się zmienia.
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int pos = 0; pos < CELLS; pos++) {
+            if (bd[pos] != 0) continue;
+            int r = pos / 9, c = pos % 9, b3 = boxOfD(r, c);
+            unsigned cand = ~(rows[r] | cols[c] | boxes[b3]) & 0x3FE;
+            if (cand == 0) { counts[b] = 0; return; }     // sprzeczność -> ślepa uliczka
+            if ((cand & (cand - 1)) == 0) {                // dokładnie jeden bit = jeden kandydat
+                bd[pos] = __ffs(cand) - 1;                 // numer tego bitu = cyfra
+                rows[r] |= cand; cols[c] |= cand; boxes[b3] |= cand;
+                changed = true;
+            }
+        }
+    }
+    packSoA(boards, n, b, bd);                             // uzupełniona plansza wraca do frontu
+
     int best = 10, bestCell = -1;
     for (int pos = 0; pos < CELLS; pos++) {
         if (bd[pos] == 0) {

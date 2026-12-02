@@ -24,7 +24,7 @@ __device__ inline void packSoA(uint8_t* s, int m, int b, const uint8_t* bd) {
 }
 
 // Runda BFS, krok 1: dla każdej planszy pole z najmniejszą liczbą kandydatów (MRV).
-__global__ void countKernel(const uint8_t* boards, const int* origin, int n,
+__global__ void countKernel(uint8_t* boards, const int* origin, int n,
                             int* counts, int* cell, uint8_t* out, int* status, int nIn);
 
 // Runda BFS, krok 3: zapis dzieci pod offsetami z sumy prefiksowej.
