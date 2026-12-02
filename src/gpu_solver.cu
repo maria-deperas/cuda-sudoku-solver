@@ -20,7 +20,7 @@ static int* d_cell = nullptr;
 static int* d_off = nullptr;
 
 #define MEM_FRACTION 0.01     // ile wolnej pamięci GPU może zająć BFS
-#define MAX_ROUNDS   81      // bezpiecznik: więcej rund niż pól nie ma sensu
+#define MAX_ROUNDS 81      // bezpiecznik: więcej rund niż pól nie ma sensu
 
 // Zwalnia pamięć GPU i zeruje wskaźnik, żeby nie zwolnić go drugi raz.
 template <typename T>
@@ -181,8 +181,13 @@ __global__ void dfsChildrenKernel(const uint8_t* kids, const int* origin, int m,
     // iteracyjny DFS: depth = które puste pole wypełniamy,
     //    board[pos] = ostatnio próbowana cyfra (0 = żadna)
     int depth = 0;
+    int iter = 0;
     while (depth >= 0 && depth < nEmpty) {
+        // co 256 kroków: czy inne dziecko już rozwiązało tę planszę?
+        if ((++iter & 255) == 0 && *(volatile int*)&status[o] != 0) return;
+
         int pos = empties[depth];
+        // ... reszta bez zmian
         int r = pos / 9;
         int c = pos % 9;
         int b = boxOfD(r, c);
@@ -225,9 +230,12 @@ __global__ void dfsChildrenKernel(const uint8_t* kids, const int* origin, int m,
 
 // Dla planszy b (41 B, spakowanej, SoA) znajduje puste pole z najmniejszą liczbą kandydatów.
 // counts[b] = liczba kandydatów (0 = ślepa uliczka; plansza pełna -> counts=1, cell=-1), cell[b] = to pole.
-__global__ void countKernel(const uint8_t* boards, int n, int* counts, int* cell) {
+__global__ void countKernel(const uint8_t* boards, const int* origin, int n,
+                            int* counts, int* cell, uint8_t* out, int* status) {
     int b = blockIdx.x * blockDim.x + threadIdx.x;
     if (b >= n) return;
+    int o = origin[b];
+    if (status[o] != 0) { counts[b] = 0; return; }   // już rozwiązana / niepoprawna -> odpada
     uint8_t bd[CELLS];
     unpackSoA(boards, n, b, bd);
 
@@ -254,8 +262,12 @@ __global__ void countKernel(const uint8_t* boards, int n, int* counts, int* cell
             }
         }
     }
-    if (bestCell == -1) {
-        counts[b] = 1;
+    if (bestCell == -1) {                              // pełna -> rozwiązanie, odpada z frontu
+        if (atomicCAS(&status[o], 0, 1) == 0) {
+            uint8_t* packed = out + (size_t)o * BOARD_BYTES;
+            for (int p = 0; p < CELLS; p++) setCell(packed, p, bd[p]);
+        }
+        counts[b] = 0;
         cell[b] = -1;
     } else {
         counts[b] = best;
@@ -272,12 +284,6 @@ __global__ void expandKernel(const uint8_t* in, const int* inOrigin, int n,
     if (b >= n || counts[b] == 0) return;
     int pos = cell[b];
     int k = offsets[b];
-
-    if (pos == -1) {                                   // pełna -> przepisz 41 bajtów
-        for (int j = 0; j < BOARD_BYTES; j++) out[(size_t)j * total + k] = in[(size_t)j * n + b];
-        outOrigin[k] = inOrigin[b];
-        return;
-    }
 
     uint8_t bd[CELLS];
     unpackSoA(in, n, b, bd);
@@ -308,9 +314,8 @@ void solveGPU(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     size_t bytes = (size_t)n * BOARD_BYTES;
     int threads = 128;
     int blocks = (n + threads - 1) / threads;
-    cudaEvent_t start, mid, stop;
+    cudaEvent_t start, stop;
     CUDA_CHECK(cudaEventCreate(&start));
-    CUDA_CHECK(cudaEventCreate(&mid));
     CUDA_CHECK(cudaEventCreate(&stop));
 
     CUDA_CHECK(cudaMalloc(&d_boards, bytes));
@@ -402,13 +407,14 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
 
     // 2. BFS (kilka rund) + DFS na dzieciach
     CUDA_CHECK(cudaEventRecord(start));
-    int m = n;                                        // ile plansz w bieżącym poziomie
-    for (int round = 0; round < MAX_ROUNDS && m > 0; round++) {
+    int m = n;   
+    int round;                                     // ile plansz w bieżącym poziomie
+    for (round = 0; round < MAX_ROUNDS && m > 0; round++) {
         CUDA_CHECK(cudaMalloc(&d_counts, m * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&d_cell, m * sizeof(int)));
         CUDA_CHECK(cudaMalloc(&d_off, m * sizeof(int)));
 
-        countKernel<<<(m + T - 1) / T, T>>>(d_cur, m, d_counts, d_cell);
+        countKernel<<<(m + T - 1) / T, T>>>(d_cur, d_org, m, d_counts, d_cell, d_boards, d_status);
         CUDA_CHECK(cudaGetLastError());
         try {
             thrust::exclusive_scan(thrust::device, d_counts, d_counts + m, d_off);   // offsets
@@ -459,7 +465,7 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     CUDA_CHECK(cudaEventElapsedTime(&t->bfs, start, mid));
     CUDA_CHECK(cudaEventElapsedTime(&t->dfs, mid, stop));
     t->kernel = t->bfs + t->dfs;
-    printf("  BFS: %d plansz po rozgalezieniu\n", m);
+    printf("  BFS: %d rund, %d plansz po rozgalezieniu\n", round, m);
 
     // 3. kopiowanie z GPU
     CUDA_CHECK(cudaEventRecord(start));
