@@ -10,7 +10,7 @@ $(TARGET): $(OBJS)
 	$(NVCC) $(ARCH) $(OBJS) -o $(TARGET)
 
 # każdy plik osobno; zmiana nagłówka przebudowuje wszystko (prosto i bezpiecznie)
-build/%.o: src/%.cu $(wildcard src/*.h) | build
+build/%.o: src/%.cu $(wildcard src/*.h src/*.cuh) | build
 	$(NVCC) $(NVCCFLAGS) -c $< -o $@
 
 build:
