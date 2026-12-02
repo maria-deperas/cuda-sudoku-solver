@@ -1,13 +1,14 @@
 #pragma once
 #include <cstdint>
 
-struct GpuTimes { 
-    float h2d;
-    float kernel;
-    float d2h;
-    float bfs;
-    float dfs; 
+// Czasy etapów GPU w ms
+struct GpuTimes {
+    float h2d; // kopiowanie na GPU
+    float bfs; // rundy BFS
+    float dfs; // DFS na planszach z ostatniej rundy
+    float d2h; // kopiowanie z GPU
 };
 
-void solveGPU(uint8_t* boards, int* status, int n, GpuTimes* t);
+// Rozwiązuje n spakowanych plansz: BFS + DFS na GPU.
+// status[i]: 1 = rozwiązana, 0 = brak rozwiązania, 2 = niepoprawna.
 void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t);
