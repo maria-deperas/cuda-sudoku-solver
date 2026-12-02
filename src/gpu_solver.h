@@ -13,4 +13,4 @@ struct GpuTimes {
 
 // Rozwiązuje n spakowanych plansz: BFS + DFS na GPU.
 // status[i]: 1 = rozwiązana, 0 = brak rozwiązania, 2 = niepoprawna.
-void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t);
+void solveGPU(uint8_t* h_boards, int* h_status, int n, GpuTimes* t);

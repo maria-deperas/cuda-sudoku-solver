@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
         std::vector<int> status(count);
         for (long i = 0; i < count; i++) status[i] = bad[i] ? 2 : 0;
 
-        solveGPUBfs(boards.data(), status.data(), (int)count, &t);
+        solveGPU(boards.data(), status.data(), (int)count, &t);
 
         for (long i = 0; i < count; i++) {
             if (status[i] == 1) { solved++; continue; }
