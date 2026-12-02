@@ -259,13 +259,13 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
 
     // origin[i] = i + od razu oznaczamy plansze z duplikatem (status 2)
     std::vector<int> org(n);
-    std::vector<int> bad(n, 0);
+    std::vector<int> bad(h_status, h_status + n);     // 2 = zła linia w pliku (z main)
     for (int i = 0; i < n; i++) {
         org[i] = i;
         const uint8_t* src = h_boards + (size_t)i * BOARD_BYTES;
         uint8_t tmp[CELLS];
         for (int p = 0; p < CELLS; p++) tmp[p] = getCell(src, p);
-        if (hasDuplicate(tmp)) bad[i] = 2;
+        if (bad[i] == 0 && hasDuplicate(tmp)) bad[i] = 2;
     }
     std::vector<uint8_t> soa((size_t)n * BOARD_BYTES);
     toSoA(h_boards, soa.data(), n);                   // plansze w układzie SoA dla GPU

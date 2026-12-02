@@ -26,7 +26,8 @@ int main(int argc, char** argv) {
 
     auto t0 = std::chrono::high_resolution_clock::now();
     std::vector<uint8_t> boards((size_t)count * BOARD_BYTES);
-    if (!readBoards(argv[3], (int)count, boards.data())) return 1;
+    std::vector<int> bad(count, 0);                   // 1 = zła linia w pliku
+    if (!readBoards(argv[3], (int)count, boards.data(), bad.data())) return 1;
     printf("Wczytano %ld plansz z %s\n", count, argv[3]);
     auto t1 = std::chrono::high_resolution_clock::now();
     printf("Wczytywanie: %.2f ms\n", std::chrono::duration<double, std::milli>(t1 - t0).count());
@@ -36,8 +37,13 @@ int main(int argc, char** argv) {
         auto c0 = std::chrono::high_resolution_clock::now();
         for (long i = 0; i < count; i++) {
             uint8_t* b = boards.data() + i * BOARD_BYTES;
+            if (bad[i]) { failed++; continue; }       // zła linia -> plansza już wyzerowana
             if (solveCPU(b)) solved++;
-            else { failed++; memset(b, 0, BOARD_BYTES); } // zła plansza -> 81 zer
+            else {
+                failed++;
+                printf("Plansza %ld: niepoprawna albo bez rozwiazania\n", i + 1);
+                memset(b, 0, BOARD_BYTES);            // zła plansza -> 81 zer
+            }
         }
         auto c1 = std::chrono::high_resolution_clock::now();
         double ms = std::chrono::duration<double, std::milli>(c1 - c0).count();
@@ -45,6 +51,7 @@ int main(int argc, char** argv) {
             solved, failed, ms);
     } else { // gpu
         std::vector<int> status(count);
+        for (long i = 0; i < count; i++) status[i] = bad[i] ? 2 : 0;   // złe linie od razu jako niepoprawne
         GpuTimes t;
         solveGPUBfs(boards.data(), status.data(), (int)count, &t);
 
@@ -52,7 +59,13 @@ int main(int argc, char** argv) {
         for (long i = 0; i < count; i++) {
             if (status[i] == 1) solved++;
             else {
-                if (status[i] == 2) invalid++; else noSol++;
+                if (status[i] == 2) {
+                    invalid++;
+                    if (!bad[i]) printf("Plansza %ld: niepoprawna (powtorzona cyfra)\n", i + 1);
+                } else {
+                    noSol++;
+                    printf("Plansza %ld: brak rozwiazania\n", i + 1);
+                }
                 memset(boards.data() + i * BOARD_BYTES, 0, BOARD_BYTES); // 81 zer
             }
         }
