@@ -5,6 +5,7 @@
 #include <vector>
 #include <thrust/scan.h>
 #include <thrust/execution_policy.h>
+#include <exception>
 
 static uint8_t* d_boards = nullptr;
 static int* d_status = nullptr;
@@ -383,7 +384,13 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
 
         countKernel<<<(m + T - 1) / T, T>>>(d_cur, m, d_counts, d_cell);
         CUDA_CHECK(cudaGetLastError());
-        thrust::exclusive_scan(thrust::device, d_counts, d_counts + m, d_off);   // offsets
+        try {
+            thrust::exclusive_scan(thrust::device, d_counts, d_counts + m, d_off);   // offsets
+        } catch (const std::exception& e) {        // Thrust zgłasza błędy wyjątkiem, nie kodem
+            fprintf(stderr, "Thrust blad: %s\n", e.what());
+            freeGPU();
+            exit(EXIT_FAILURE);
+        }
 
         // ile dzieci razem = ostatni offset + ostatni count
         int lastOff, lastCnt;
