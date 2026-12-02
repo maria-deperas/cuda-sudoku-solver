@@ -23,7 +23,7 @@ bool readBoards(const char* path, int count, uint8_t* boards, int* bad) {
         line[strcspn(line, "\r\n")] = '\0';
 
         uint8_t* board = boards + (size_t)b * BOARD_BYTES; // poczatek planszy b
-        if (strlen(line) != CELLS) {
+        if ((int)strlen(line) != CELLS) {
             printf("Plansza %d: niepoprawna (oczekiwano 81 cyfr)\n", b + 1);
             bad[b] = 1;
             continue;
@@ -50,8 +50,14 @@ bool writeBoards(const char* path, int count, const uint8_t* boards) {
         const uint8_t* board = boards + (size_t)b * BOARD_BYTES;
         for (int i = 0; i < CELLS; i++) line[i] = (char)('0' + getCell(board, i));
         line[CELLS] = '\r'; line[CELLS + 1] = '\n';
-        fwrite(line, 1, sizeof line, f);
+        if (fwrite(line, 1, sizeof line, f) != sizeof line) {     // np. pełny dysk
+            fprintf(stderr, "Blad zapisu do pliku: %s\n", path);
+            fclose(f); return false;
+        }
     }
-    fclose(f);
+    if (fclose(f) != 0) {                         // fclose zapisuje resztę bufora, też może zawieść
+        fprintf(stderr, "Blad zapisu do pliku: %s\n", path);
+        return false;
+    }
     return true;
 }

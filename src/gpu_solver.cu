@@ -6,6 +6,7 @@
 #include <thrust/scan.h>
 #include <thrust/execution_policy.h>
 #include <exception>
+#include <chrono>
 
 static uint8_t* d_boards = nullptr;
 static int* d_status = nullptr;
@@ -19,8 +20,22 @@ static int* d_counts = nullptr;
 static int* d_cell = nullptr;
 static int* d_off = nullptr;
 
+// Zdarzenia do pomiaru czasu, też static, żeby freeGPU() mogło je zniszczyć przy błędzie.
+static cudaEvent_t start = nullptr, mid = nullptr, stop = nullptr;
+
+// Niszczy zdarzenie i zeruje uchwyt, żeby nie zniszczyć go drugi raz.
+static void safeDestroy(cudaEvent_t& e) {
+    if (e) cudaEventDestroy(e);
+    e = nullptr;
+}
+
 #define MEM_FRACTION 0.01     // ile wolnej pamięci GPU może zająć BFS
 #define MAX_ROUNDS 81      // bezpiecznik: więcej rund niż pól nie ma sensu
+
+// Czas w ms między dwoma punktami pomiaru na CPU.
+static float msSince(std::chrono::high_resolution_clock::time_point a) {
+    return std::chrono::duration<float, std::milli>(std::chrono::high_resolution_clock::now() - a).count();
+}
 
 // Zwalnia pamięć GPU i zeruje wskaźnik, żeby nie zwolnić go drugi raz.
 template <typename T>
@@ -39,6 +54,9 @@ void freeGPU() {
     safeFree(d_counts); 
     safeFree(d_cell); 
     safeFree(d_off);
+    safeDestroy(start);
+    safeDestroy(mid);
+    safeDestroy(stop);
 }
 
 #define CUDA_CHECK(call) do { cudaError_t e = (call); if (e != cudaSuccess) { \
@@ -119,7 +137,8 @@ __global__ void dfsChildrenKernel(const uint8_t* kids, const int* origin, int m,
     // iteracyjny DFS: depth = które puste pole wypełniamy,
     //    board[pos] = ostatnio próbowana cyfra (0 = żadna)
     int depth = 0;
-    int iter = 0;
+    unsigned int iter = 0;
+    
     while (depth >= 0 && depth < nEmpty) {
         // co 256 kroków: czy inne dziecko już rozwiązało tę planszę?
         if ((++iter & 255) == 0 && *(volatile int*)&status[o] != 0) return;
@@ -257,6 +276,8 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     size_t bytes = (size_t)n * BOARD_BYTES;
     int T = 128;
 
+    auto p0 = std::chrono::high_resolution_clock::now();   // przygotowanie na CPU
+
     // origin[i] = i + od razu oznaczamy plansze z duplikatem (status 2)
     std::vector<int> org(n);
     std::vector<int> bad(h_status, h_status + n);     // 2 = zła linia w pliku (z main)
@@ -270,7 +291,8 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     std::vector<uint8_t> soa((size_t)n * BOARD_BYTES);
     toSoA(h_boards, soa.data(), n);                   // plansze w układzie SoA dla GPU
 
-    cudaEvent_t start, mid, stop;
+    t->prep = msSince(p0);
+
     CUDA_CHECK(cudaEventCreate(&start));
     CUDA_CHECK(cudaEventCreate(&mid));
     CUDA_CHECK(cudaEventCreate(&stop));
@@ -366,10 +388,9 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     CUDA_CHECK(cudaEventSynchronize(stop));
     CUDA_CHECK(cudaEventElapsedTime(&t->d2h, start, stop));
 
+    auto p1 = std::chrono::high_resolution_clock::now();
     fromSoA(soa.data(), h_boards, n);                 // wyniki z powrotem plansza po planszy
+    t->prep += msSince(p1);
 
     freeGPU();
-    CUDA_CHECK(cudaEventDestroy(start));
-    CUDA_CHECK(cudaEventDestroy(mid));
-    CUDA_CHECK(cudaEventDestroy(stop));
 }

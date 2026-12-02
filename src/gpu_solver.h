@@ -7,6 +7,7 @@ struct GpuTimes {
     float bfs; // rundy BFS
     float dfs; // DFS na planszach z ostatniej rundy
     float d2h; // kopiowanie z GPU
+    float prep; // CPU: sprawdzenie duplikatów + konwersja AoS <-> SoA
 };
 
 // Rozwiązuje n spakowanych plansz: BFS + DFS na GPU.

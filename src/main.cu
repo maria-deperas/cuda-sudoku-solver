@@ -71,8 +71,8 @@ int main(int argc, char** argv) {
         }
         printf("GPU: rozwiazano %d, bez rozwiazania %d, niepoprawne %d\n",
             solved, noSol, invalid);
-        printf("  kopiowanie na GPU %.2f ms, BFS %.2f ms, DFS %.2f ms, kopiowanie z GPU %.2f ms\n",
-            t.h2d, t.bfs, t.dfs, t.d2h);
+        printf("  przygotowanie na CPU %.2f ms, kopiowanie na GPU %.2f ms, BFS %.2f ms, DFS %.2f ms, kopiowanie z GPU %.2f ms\n",
+            t.prep, t.h2d, t.bfs, t.dfs, t.d2h);
     }
     auto t2 = std::chrono::high_resolution_clock::now();
     if (!writeBoards(argv[4], (int)count, boards.data())) return 1;
