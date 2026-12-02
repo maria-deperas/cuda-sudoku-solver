@@ -8,9 +8,19 @@
 #include "gpu_solver.h"
 
 static void usage() {
-    printf("Uzycie: sudoku method count input_file output_file\n"
+    printf("Uzycie: sudoku <method> <count> <input_file> <output_file>\n"
            "  method: cpu | gpu\n  count : liczba plansz (> 0)\n");
 }
+
+using Clock = std::chrono::high_resolution_clock;
+
+// czas między dwoma punktami w ms
+static double msBetween(Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+}
+
+// jeden wiersz tabelki czasów
+static void timeRow(const char* name, double ms) { printf("%-22s %10.2f\n", name, ms); }
 
 int main(int argc, char** argv) {
     if (argc != 5) { usage(); return 1; }
@@ -24,60 +34,71 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Niepoprawne count: %s\n", argv[2]); usage(); return 1;
     }
 
-    auto t0 = std::chrono::high_resolution_clock::now();
-    std::vector<uint8_t> boards((size_t)count * BOARD_BYTES);
-    std::vector<int> bad(count, 0);                   // 1 = zła linia w pliku
-    if (!readBoards(argv[3], (int)count, boards.data(), bad.data())) return 1;
-    printf("Wczytano %ld plansz z %s\n", count, argv[3]);
-    auto t1 = std::chrono::high_resolution_clock::now();
-    printf("Wczytywanie: %.2f ms\n", std::chrono::duration<double, std::milli>(t1 - t0).count());
+    printf("Metoda: %s, plansze: %ld, plik: %s\n\n", method, count, argv[3]);
 
-    if (strcmp(method, "cpu") == 0) {
-        int solved = 0, failed = 0;
-        auto c0 = std::chrono::high_resolution_clock::now();
+    // wczytywanie
+    auto t0 = Clock::now();
+    std::vector<uint8_t> boards((size_t)count * BOARD_BYTES);   // spakowane plansze, 41 B kazda
+    std::vector<int> bad(count, 0); // 1 -> zła linia w pliku
+    if (!readBoards(argv[3], (int)count, boards.data(), bad.data())) return 1;
+    auto t1 = Clock::now();
+
+    // rozwiązywanie
+    int solved = 0, failed = 0;
+    double cpuMs = 0;
+    GpuTimes t = {};
+    if (strcmp(method, "cpu") == 0) { // CPU
+        auto c0 = Clock::now();
         for (long i = 0; i < count; i++) {
             uint8_t* b = boards.data() + i * BOARD_BYTES;
-            if (bad[i]) { failed++; continue; }       // zła linia -> plansza już wyzerowana
+            if (bad[i]) { failed++; continue; }
             if (solveCPU(b)) solved++;
             else {
                 failed++;
                 printf("Plansza %ld: niepoprawna albo bez rozwiazania\n", i + 1);
-                memset(b, 0, BOARD_BYTES);            // zła plansza -> 81 zer
+                memset(b, 0, BOARD_BYTES); // 81 zer
             }
         }
-        auto c1 = std::chrono::high_resolution_clock::now();
-        double ms = std::chrono::duration<double, std::milli>(c1 - c0).count();
-        printf("CPU: rozwiazano %d, nierozwiazywalne/niepoprawne %d, czas %.2f ms\n",
-            solved, failed, ms);
-    } else { // gpu
+        cpuMs = msBetween(c0, Clock::now());
+    } else { // GPU
+        // status: 0 = nierozwiązana / bez rozwiązania, 1 = rozwiązana, 2 = niepoprawna
         std::vector<int> status(count);
-        for (long i = 0; i < count; i++) status[i] = bad[i] ? 2 : 0;   // złe linie od razu jako niepoprawne
-        GpuTimes t;
+        for (long i = 0; i < count; i++) status[i] = bad[i] ? 2 : 0;
+
         solveGPUBfs(boards.data(), status.data(), (int)count, &t);
 
-        int solved = 0, noSol = 0, invalid = 0;
         for (long i = 0; i < count; i++) {
-            if (status[i] == 1) solved++;
-            else {
-                if (status[i] == 2) {
-                    invalid++;
-                    if (!bad[i]) printf("Plansza %ld: niepoprawna (powtorzona cyfra)\n", i + 1);
-                } else {
-                    noSol++;
-                    printf("Plansza %ld: brak rozwiazania\n", i + 1);
-                }
-                memset(boards.data() + i * BOARD_BYTES, 0, BOARD_BYTES); // 81 zer
-            }
+            if (status[i] == 1) { solved++; continue; }
+            failed++;
+            if (status[i] == 0) printf("Plansza %ld: brak rozwiazania\n", i + 1);
+            else if (!bad[i]) printf("Plansza %ld: niepoprawna (powtorzona cyfra)\n", i + 1);
+            memset(boards.data() + i * BOARD_BYTES, 0, BOARD_BYTES); // 81 zer
         }
-        printf("GPU: rozwiazano %d, bez rozwiazania %d, niepoprawne %d\n",
-            solved, noSol, invalid);
-        printf("  przygotowanie na CPU %.2f ms, kopiowanie na GPU %.2f ms, BFS %.2f ms, DFS %.2f ms, kopiowanie z GPU %.2f ms\n",
-            t.prep, t.h2d, t.bfs, t.dfs, t.d2h);
     }
-    auto t2 = std::chrono::high_resolution_clock::now();
+
+    // zapis
+    auto t2 = Clock::now();
     if (!writeBoards(argv[4], (int)count, boards.data())) return 1;
-    auto t3 = std::chrono::high_resolution_clock::now();
-    printf("Zapisano wyniki do %s\n", argv[4]);
-    printf("Zapis: %.2f ms\n", std::chrono::duration<double, std::milli>(t3 - t2).count());
+    auto t3 = Clock::now();
+
+    // podsumowanie
+    printf("\n--- Wynik ---\n");
+    printf("Rozwiazane: %d, nierozwiazane/niepoprawne: %d\n", solved, failed);
+    if (strcmp(method, "gpu") == 0) printf("Rundy BFS: %d\n", t.rounds);
+    printf("Wynik zapisany do %s\n", argv[4]);
+
+    printf("\n--- Czasy [ms] ---\n");
+    timeRow("Wczytywanie", msBetween(t0, t1));
+    if (strcmp(method, "cpu") == 0) {
+        timeRow("Rozwiazywanie (CPU)", cpuMs);
+    } else {
+        timeRow("Przygotowanie (CPU)", t.prep);
+        timeRow("Kopiowanie na GPU", t.h2d);
+        timeRow("BFS", t.bfs);
+        timeRow("DFS", t.dfs);
+        timeRow("Kopiowanie z GPU", t.d2h);
+        timeRow("Razem GPU", t.prep + t.h2d + t.bfs + t.dfs + t.d2h);
+    }
+    timeRow("Zapis", msBetween(t2, t3));
     return 0;
 }

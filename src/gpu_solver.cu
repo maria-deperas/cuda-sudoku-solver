@@ -135,7 +135,6 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     CUDA_CHECK(cudaMemGetInfo(&freeMem, &totalMem));
     size_t perBoard = 2 * (BOARD_BYTES + sizeof(int)) + 3 * sizeof(int);
     long maxKids = (long)(freeMem * MEM_FRACTION / perBoard);
-    printf("  BFS: limit %ld plansz (%.0f MB wolnej pamieci)\n", maxKids, freeMem / 1048576.0);
 
     // 2. BFS (kilka rund) + DFS na dzieciach
     CUDA_CHECK(cudaEventRecord(start));
@@ -196,7 +195,7 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     CUDA_CHECK(cudaEventSynchronize(stop));
     CUDA_CHECK(cudaEventElapsedTime(&t->bfs, start, mid));
     CUDA_CHECK(cudaEventElapsedTime(&t->dfs, mid, stop));
-    printf("  BFS: %d rund, %d plansz po rozgalezieniu\n", round, m);
+    t->rounds = round;
 
     // 3. kopiowanie z GPU
     CUDA_CHECK(cudaEventRecord(start));
