@@ -5,3 +5,4 @@ out*.txt
 pomiary*.txt
 zla.txt
 o.txt
+build/
