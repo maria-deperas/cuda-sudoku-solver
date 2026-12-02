@@ -308,8 +308,9 @@ void solveGPU(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     size_t bytes = (size_t)n * BOARD_BYTES;
     int threads = 128;
     int blocks = (n + threads - 1) / threads;
-    cudaEvent_t start, stop;
+    cudaEvent_t start, mid, stop;
     CUDA_CHECK(cudaEventCreate(&start));
+    CUDA_CHECK(cudaEventCreate(&mid));
     CUDA_CHECK(cudaEventCreate(&stop));
 
     CUDA_CHECK(cudaMalloc(&d_boards, bytes));
@@ -372,8 +373,9 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
         for (int j = 0; j < BOARD_BYTES; j++) soa[(size_t)j * n + i] = src[j];  // transpozycja
     }
 
-    cudaEvent_t start, stop;
+    cudaEvent_t start, mid, stop;
     CUDA_CHECK(cudaEventCreate(&start));
+    CUDA_CHECK(cudaEventCreate(&mid));
     CUDA_CHECK(cudaEventCreate(&stop));
 
     // 1. kopiowanie na GPU
@@ -445,13 +447,18 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
         d_nextOrg = nullptr;
         m = total;
     }
+
+    CUDA_CHECK(cudaEventRecord(mid));                 // koniec BFS, start DFS
+
     if (m > 0) {
         dfsChildrenKernel<<<(m + T - 1) / T, T>>>(d_cur, d_org, m, d_boards, d_status);
         CUDA_CHECK(cudaGetLastError());
     }
     CUDA_CHECK(cudaEventRecord(stop));
     CUDA_CHECK(cudaEventSynchronize(stop));
-    CUDA_CHECK(cudaEventElapsedTime(&t->kernel, start, stop));
+    CUDA_CHECK(cudaEventElapsedTime(&t->bfs, start, mid));
+    CUDA_CHECK(cudaEventElapsedTime(&t->dfs, mid, stop));
+    t->kernel = t->bfs + t->dfs;
     printf("  BFS: %d plansz po rozgalezieniu\n", m);
 
     // 3. kopiowanie z GPU
@@ -464,5 +471,6 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
 
     freeGPU();
     CUDA_CHECK(cudaEventDestroy(start));
+    CUDA_CHECK(cudaEventDestroy(mid));
     CUDA_CHECK(cudaEventDestroy(stop));
 }
