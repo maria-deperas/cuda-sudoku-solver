@@ -9,15 +9,35 @@
 static uint8_t* d_boards = nullptr;
 static int* d_status = nullptr;
 
+// Bufory BFS jako static, żeby freeGPU() mogło je zwolnić przy błędzie.
+static uint8_t* d_cur = nullptr;
+static uint8_t* d_next = nullptr;
+static int* d_org = nullptr;
+static int* d_nextOrg = nullptr;
+static int* d_counts = nullptr;
+static int* d_cell = nullptr;
+static int* d_off = nullptr;
+
 #define MEM_FRACTION 0.01     // ile wolnej pamięci GPU może zająć BFS
 #define MAX_ROUNDS   81      // bezpiecznik: więcej rund niż pól nie ma sensu
 
-// Zwalnia pamięć GPU (bezpieczne, nawet jeśli nic nie zaalokowano).
-static void freeGPU() {
-    cudaFree(d_boards); 
-    d_boards = nullptr;
-    cudaFree(d_status); 
-    d_status = nullptr;
+// Zwalnia pamięć GPU i zeruje wskaźnik, żeby nie zwolnić go drugi raz.
+template <typename T>
+static void safeFree(T*& p) {
+    cudaFree(p);      // cudaFree(nullptr) jest dozwolone i nic nie robi
+    p = nullptr;
+}
+
+void freeGPU() {
+    safeFree(d_boards); 
+    safeFree(d_status);
+    safeFree(d_cur); 
+    safeFree(d_next);
+    safeFree(d_org); 
+    safeFree(d_nextOrg);
+    safeFree(d_counts); 
+    safeFree(d_cell); 
+    safeFree(d_off);
 }
 
 #define CUDA_CHECK(call) do { cudaError_t e = (call); if (e != cudaSuccess) { \
@@ -330,7 +350,6 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     cudaEvent_t start, stop;
     CUDA_CHECK(cudaEventCreate(&start));
     CUDA_CHECK(cudaEventCreate(&stop));
-    uint8_t *d_cur, *d_next;  int *d_org, *d_nextOrg, *d_counts, *d_cell, *d_off;
 
     // 1. kopiowanie na GPU
     CUDA_CHECK(cudaEventRecord(start));
@@ -373,16 +392,27 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
         int total = lastOff + lastCnt;
 
         if (total > maxKids) {                       // za dużo -> zostajemy na tym poziomie
-            cudaFree(d_counts); cudaFree(d_cell); cudaFree(d_off);
+            safeFree(d_counts);
+            safeFree(d_cell);
+            safeFree(d_off);
             break;
         }
-        CUDA_CHECK(cudaMalloc(&d_next,    (size_t)total * CELLS + 1));   // +1: total może być 0
+        CUDA_CHECK(cudaMalloc(&d_next, (size_t)total * CELLS + 1));   // +1: total może być 0
         CUDA_CHECK(cudaMalloc(&d_nextOrg, (size_t)total * sizeof(int) + 1));
         expandKernel<<<(m + T - 1) / T, T>>>(d_cur, d_org, m, d_counts, d_cell, d_off, d_next, d_nextOrg);
         CUDA_CHECK(cudaGetLastError());
 
-        cudaFree(d_cur); cudaFree(d_org); cudaFree(d_counts); cudaFree(d_cell); cudaFree(d_off);
-        d_cur = d_next; d_org = d_nextOrg; m = total;
+        safeFree(d_cur); 
+        safeFree(d_org); 
+        safeFree(d_counts); 
+        safeFree(d_cell); 
+        safeFree(d_off);
+
+        d_cur = d_next;
+        d_next = nullptr;
+        d_org = d_nextOrg;
+        d_nextOrg = nullptr;
+        m = total;
     }
     if (m > 0) {
         dfsChildrenKernel<<<(m + T - 1) / T, T>>>(d_cur, d_org, m, d_boards, d_status);
@@ -405,7 +435,6 @@ void solveGPUBfs(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
     for (int i = 0; i < n; i++)
         if (h_status[i] != 1 && hasDuplicate(&unp[(size_t)i * CELLS])) h_status[i] = 2;
 
-    cudaFree(d_cur); cudaFree(d_org);
     freeGPU();
     CUDA_CHECK(cudaEventDestroy(start));
     CUDA_CHECK(cudaEventDestroy(stop));
