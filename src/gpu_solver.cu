@@ -9,7 +9,7 @@
 #include <exception>
 #include <chrono>
 
-#define MEM_FRACTION 0.01 // jaką c zęść wolnej pamięci GPU może zająć BFS
+#define MEM_FRACTION 0.01 // jaką część wolnej pamięci GPU może zająć BFS
 #define MAX_ROUNDS 81
 
 #define CUDA_CHECK(call) do { cudaError_t e = (call); if (e != cudaSuccess) { \
