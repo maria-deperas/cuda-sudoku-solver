@@ -3,12 +3,12 @@
 
 // Czasy etapów GPU w ms
 struct GpuTimes {
-    float h2d; // kopiowanie na GPU
-    float bfs; // rundy BFS
-    float dfs; // DFS na planszach z ostatniej rundy
-    float d2h; // kopiowanie z GPU
+    float h2d;  // kopiowanie na GPU
+    float bfs;  // rundy BFS
+    float dfs;  // DFS na planszach z ostatniej rundy
+    float d2h;  // kopiowanie z GPU
     float prep; // CPU: sprawdzenie duplikatów + konwersja AoS <-> SoA
-    int rounds;
+    int rounds; // liczba wykonanych rund BFS
 };
 
 // Rozwiązuje n spakowanych plansz: BFS + DFS na GPU.
