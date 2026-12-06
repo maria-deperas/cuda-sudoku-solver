@@ -9,7 +9,7 @@
 #include <exception>
 #include <chrono>
 
-#define MEM_FRACTION 0.01 // jaką część wolnej pamięci GPU może zająć BFS
+#define MEM_FRACTION 0.006 // jaką część wolnej pamięci GPU może zająć BFS
 #define MAX_ROUNDS 81
 
 #define CUDA_CHECK(call) do { cudaError_t e = (call); if (e != cudaSuccess) { \
@@ -156,7 +156,7 @@ void solveGPU(uint8_t* h_boards, int* h_status, int n, GpuTimes* t) {
         countKernel<<<(m + T - 1) / T, T>>>(d_cur, d_org, m, d_counts, d_cell, d_boards, d_status, n);
         CUDA_CHECK(cudaGetLastError());
         try {
-            thrust::exclusive_scan(thrust::device, d_counts, d_counts + m, d_off); // offset
+            thrust::exclusive_scan(thrust::device, d_counts, d_counts + m, d_off); // offset - suma prefiksowa
         } catch (const std::exception& e) {
             fprintf(stderr, "Thrust blad: %s\n", e.what());
             freeGPU();
